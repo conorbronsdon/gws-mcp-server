@@ -9,6 +9,7 @@
  * Usage:
  *   gws-mcp-server [--services drive,sheets,calendar,docs,slides,gmail,tasks] [--gws-path /path/to/gws]
  *   gws-mcp-server auth login --services people   # add scopes to the saved gws credential
+ *   gws-mcp-server feedback list [--calls]         # read local agent feedback (GWS_MCP_AGENT_FEEDBACK=1)
  *
  * In .mcp.json:
  *   {
@@ -109,6 +110,10 @@ COMMANDS:
   auth login -s <list>    Add services' scopes to the saved gws credential
                           without dropping the ones it already has
                           (see: gws-mcp-server auth --help)
+  feedback list [--calls] [--limit <1-500>]
+                          Print local agent feedback reports, or the
+                          tool-call log, recorded while the server ran with
+                          GWS_MCP_AGENT_FEEDBACK=1 (see docs/agent-feedback.md)
 
 EXAMPLE:
   gws-mcp-server --services drive,sheets,calendar
@@ -325,6 +330,11 @@ async function main() {
     process.exitCode = await runAuthCli(process.argv.slice(3));
     return;
   }
+  if (process.argv[2] === "feedback") {
+    const { runFeedback } = await import("./agent-feedback.js");
+    process.exitCode = await runFeedback(process.argv.slice(3));
+    return;
+  }
 
   const { services, gwsBinary, readOnly, fileRoot } = parseArgs();
 
@@ -342,13 +352,28 @@ async function main() {
   );
   console.error(`[gws-mcp] Using gws binary: ${gwsBinary}`);
 
-  const server = createServer(tools, services, gwsBinary, gwsAvailable, readOnly, fileRoot);
+  // Opt-in local agent feedback. Read once here, at stdio startup, and imported
+  // only when on, so createServer never loads the file-writing module.
+  let beforeRegistration: ((server: McpServer) => void) | undefined;
+  if (process.env.GWS_MCP_AGENT_FEEDBACK === "1") {
+    const { enableAgentFeedback, FeedbackLog, feedbackDir } = await import("./agent-feedback.js");
+    const log = new FeedbackLog(feedbackDir());
+    beforeRegistration = (s) => enableAgentFeedback(s, log);
+    console.error("[gws-mcp] Agent feedback on: send_feedback and intent, logged locally");
+  }
+
+  const server = createServer(tools, services, gwsBinary, gwsAvailable, readOnly, fileRoot, { beforeRegistration });
 
   // Connect via stdio
   const transport = new StdioServerTransport();
   await server.connect(transport);
 
   console.error("[gws-mcp] Server running on stdio");
+}
+
+export interface ServerOptions {
+  /** Opt-in local agent feedback (stdio only). Runs before any tool registers; see agent-feedback.ts. */
+  beforeRegistration?: (server: McpServer) => void;
 }
 
 /**
@@ -367,11 +392,15 @@ export function createServer(
   gwsAvailable: boolean,
   readOnly = false,
   fileRoot: string = process.cwd(),
+  options: ServerOptions = {},
 ): McpServer {
   const server = new McpServer({
     name: "gws-mcp-server",
     version: SERVER_VERSION,
   });
+
+  // Before any registration, so every tool, including the hand-written ones, gains `intent`.
+  options.beforeRegistration?.(server);
 
   // Under --read-only nothing that writes is registered at all.
   tools = selectTools(tools, readOnly);
