@@ -191,6 +191,15 @@ In `.mcp.json` or `claude_desktop_config.json`, the same trimming is just editin
 
 A service's tool count (headers below) tracks its context cost: dropping `drive` (24 tools) saves the most, `docs` (3 tools) the least. There is no per-tool exclude flag today — if service granularity is too coarse for your setup, [open an issue](https://github.com/conorbronsdon/gws-mcp-server/issues) describing the split you need.
 
+### Optional agent feedback
+
+On local stdio, `GWS_MCP_AGENT_FEEDBACK=1` adds a `send_feedback` tool and an
+optional `intent` field on every tool, so agents can report errors, missing
+capabilities or confusing output. Reports and a call log (tool, intent,
+outcome, never other arguments) stay in a private local folder; read them with
+`gws-mcp-server feedback list`. Off by default; nothing is sent anywhere. See
+[agent feedback](./docs/agent-feedback.md).
+
 ## Available services & tools
 
 ### `drive` (24 tools)
