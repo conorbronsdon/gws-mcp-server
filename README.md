@@ -193,12 +193,15 @@ A service's tool count (headers below) tracks its context cost: dropping `drive`
 
 ### Optional agent feedback
 
-On local stdio, `GWS_MCP_AGENT_FEEDBACK=1` adds a `send_feedback` tool and an
-optional `intent` field on every tool, so agents can report errors, missing
-capabilities or confusing output. Reports and a call log (tool, intent,
-outcome, never other arguments) stay in a private local folder; read them with
-`gws-mcp-server feedback list`. Off by default; nothing is sent anywhere. See
-[agent feedback](./docs/agent-feedback.md).
+On local stdio, `GWS_MCP_AGENT_FEEDBACK=1` adds a `send_feedback` tool (one
+more than the counts on this page) and an optional `intent` field on every
+other tool, so agents can report errors, missing capabilities or confusing
+output. Reports and a call log of every tool call except `send_feedback`
+(tool, intent, outcome, never other arguments) stay in a local folder, owner-only
+on macOS and Linux; on Windows the files inherit the folder's access rules.
+Agents are asked to use placeholders, but a report or an intent can still
+contain user content. Read them with `gws-mcp-server feedback list`. Off by
+default; nothing is sent anywhere. See [agent feedback](./docs/agent-feedback.md).
 
 ## Available services & tools
 
