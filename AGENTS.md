@@ -10,7 +10,7 @@ MCP server that exposes Google Workspace CLI (gws) as Model Context Protocol too
 - `src/executor.ts` — Command builder and runner with security hardening (shell injection prevention, path validation).
 - `src/errors.ts` — Typed error hierarchy; `mapGwsErrorToTyped()` recovers a status code from gws's plain-text stderr.
 - `src/auth.ts` — `gws-mcp-server auth login -s <services>`: reads the saved credential's scopes from `gws auth status`, merges in the services' scopes and runs `gws auth login --scopes <union>` (gws's own `-s` replaces the credential, #68). Dispatched from `main()` when argv[2] is `auth`.
-- `src/agent-feedback.ts` — Opt-in (`GWS_MCP_AGENT_FEEDBACK=1`, read in `main()`) `send_feedback` tool plus an optional `intent` on every tool, via a `registerTool` wrapper passed to `createServer` as `beforeRegistration`. Writes only to `~/.gws-mcp-server/feedback`; `gws-mcp-server feedback list` reads it. See `docs/agent-feedback.md`.
+- `src/agent-feedback.ts` — Opt-in (`GWS_MCP_AGENT_FEEDBACK=1`, read in `main()`) `send_feedback` tool plus an optional `intent` on every other tool (each call to those is logged; `send_feedback` writes only its report), via a `registerTool` wrapper passed to `createServer` as `beforeRegistration`. Writes only to `~/.gws-mcp-server/feedback`; `gws-mcp-server feedback list` reads it. See `docs/agent-feedback.md`.
 - `src/mime.ts` — RFC 2822 builder + base64url encoding for `gmail_drafts_create`. Includes CRLF-injection guard on header values.
 - `src/__tests__/` — Vitest tests: one file per source module, plus an in-memory MCP client suite, a Windows-only npm-shim argument round-trip, and a publish-workflow check.
 
@@ -40,7 +40,7 @@ Most tests are unit tests mocking the executor layer. No test hits the real gws 
 - `upload-root.e2e.test.ts` — `uploadPath` through a real MCP client: the `--file-root` policy reaches the executor, and an out-of-root file never reaches gws
 - `drive-download.e2e.test.ts` — `drive_files_download` through a real MCP client and `fixtures/fake-gws-drive.cjs`: text vs. binary handling follows the downloaded (export) MIME type; `savePath` stays inside `--file-root`
 - `executor.windows.test.ts` — Windows-only: round-trips argument values through an npm-style `.cmd` shim (`fixtures/argv-dump.cmd`) with `shell: false`
-- `agent-feedback.test.ts` — Opt-in agent feedback through a real MCP client: flag-off catalog unchanged, `intent` on every tool and stripped before any handler, call log keys, owner-only feedback file, corrupt-line skip
+- `agent-feedback.test.ts` — Opt-in agent feedback through a real MCP client: flag-off catalog unchanged, `intent` on every tool except `send_feedback` and stripped before any handler, call log keys, owner-only feedback file, corrupt-line skip
 - `publish-workflow.test.ts` — Registry gate in `.github/workflows/publish.yml`
 - `workflow-pinning.test.ts` — Every workflow action pinned to a full commit SHA; Dependabot watches `github-actions`
 

@@ -21,17 +21,21 @@ When enabled:
   addresses, IDs or document text, and says not to retry a failed report. The
   tool returns only `recorded: true` or an error. It is registered under
   `--read-only` too: it writes only to the local log, never to Google.
-- **Every tool gains an optional `intent`.** It's a phrase of at most 200
+- **Every tool except `send_feedback` gains an optional `intent`.** It's a phrase of at most 200
   characters naming the goal of the call. An empty value is ignored and a
   longer one is truncated, so it can never fail the call. The server removes
   it before the tool runs, so it never reaches the `gws` command line or a
   request body.
-- **Each call appends one line to a call log:** tool name, intent if given,
-  outcome (`ok`, `tool_error` or `error`) and duration. Other arguments and
-  results are never logged.
+- **Each call to any tool except `send_feedback` appends one line to a call
+  log:** tool name, intent if given, outcome (`ok`, `tool_error` or `error`)
+  and duration. Other arguments and results are never logged. `send_feedback`
+  writes only its report to the feedback file and gets no call-log line. A
+  call that never reaches a tool (an unknown tool name, or arguments that fail
+  validation) is not logged either.
 
 The default catalog (61 tools) and its schemas are unchanged when the setting
-is off.
+is off. When it's on, `send_feedback` is one more tool on top of the counts in
+the README.
 
 ## Read the feedback
 
