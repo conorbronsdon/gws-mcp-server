@@ -161,6 +161,20 @@ describe("agent feedback when enabled", () => {
     } finally { await c.close(); }
   });
 
+  it("accepts every registered tool's name as tool_name, camelCase ones included", async () => {
+    const dir = tempDir();
+    const c = await connected({ feedbackDirectory: dir });
+    try {
+      const names = (await c.client.listTools()).tools.map((t) => t.name);
+      expect(names).toContain("drive_permissions_transferOwnership");
+      for (const tool_name of names) {
+        const result = await c.client.callTool({ name: "send_feedback", arguments: { message: "Example report", tool_name } });
+        expect(result.isError, `${tool_name}: ${text(result)}`).not.toBe(true);
+      }
+      expect(lines(join(dir, FEEDBACK_FILE)).map((r) => r.tool_name)).toEqual(names);
+    } finally { await c.close(); }
+  });
+
   it("never fails a call because of its intent, and truncates what it logs", async () => {
     const dir = tempDir();
     const c = await connected({ feedbackDirectory: dir });

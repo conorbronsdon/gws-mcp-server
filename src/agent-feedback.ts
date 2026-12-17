@@ -19,7 +19,7 @@ const cleanIntent = (value: unknown) => typeof value === "string" && value.trim(
 export const feedbackInput = {
   message: z.string().trim().min(1).max(2000)
     .describe("What you expected, what happened, and any workaround. Use placeholders such as <file>, <person>, <event> or <message> instead of user content, names, email addresses, IDs or document text."),
-  tool_name: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/).optional().describe("The tool the report is about, if any."),
+  tool_name: z.string().regex(/^[a-z][a-zA-Z0-9_]{0,63}$/).optional().describe("The tool the report is about, if any."),
   category: z.enum(["tool_error", "missing_capability", "confusing_output", "documentation", "other"]).default("other"),
   severity: z.enum(["blocked", "worked_around", "friction"]).default("friction"),
 };
