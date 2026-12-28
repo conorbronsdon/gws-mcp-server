@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Social preview</title>
+<!-- Labels are the annotations buildAnnotations() returns in src/services.ts; gmail_drafts_create is pinned in annotations.e2e.test.ts. -->
+<!-- Render with card.py from https://github.com/conorbronsdon/agent-skills/tree/main/social-preview -->
+<style>
+:root{--bg:#101216;--ink:#f5f4ef;--muted:#a9adb8;--panel:#1a1d24;--accent:#5cc8ff;--bad:#ff7a66;--good:#6fdc9a;
+  --sans:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;--mono:"JetBrains Mono",Consolas,Menlo,"DejaVu Sans Mono",monospace}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1280px;height:640px;overflow:hidden}
+body{background:var(--bg);color:var(--ink);font-family:var(--sans);display:grid;grid-template-columns:530px 1fr;gap:50px;padding:64px}
+.copy{display:flex;flex-direction:column}
+h1{font:700 60px/1.05 var(--mono);letter-spacing:-2px;white-space:nowrap}
+.headline{font-size:42px;line-height:1.2;font-weight:600;margin-top:30px}
+.support{font-size:25px;line-height:1.4;color:var(--muted);margin-top:22px}
+.foot{margin-top:auto;font-size:21px;color:var(--muted)}
+.panel{align-self:center;background:var(--panel);border-top:6px solid var(--accent);border-radius:4px;padding:30px 32px}
+.bands{align-self:center;display:grid;gap:14px}
+.band{background:var(--panel);border-left:10px solid var(--c);border-radius:4px;padding:20px 26px}
+.band b{display:block;font-size:24px;line-height:1.2;color:var(--c);margin-bottom:8px}
+.band span{display:block;font:27px/1.45 var(--mono)}
+.r{--c:#5cc8ff}.w{--c:#ffd84d}.d{--c:#ff7a66}
+</style></head><body>
+<div class="copy">
+  <h1>gws-mcp-server</h1>
+  <p class="headline">Google Workspace tools with side effects declared</p>
+  <p class="support">Gmail, Calendar, Drive, Sheets, Docs, Slides, Tasks and Contacts</p>
+  <p class="foot">Conor Bronsdon &middot; Chain of Thought</p>
+</div>
+<div class="bands"><div class="band r"><b>read-only</b><span>gmail_threads_get</span><span>sheets_values_get</span></div><div class="band w"><b>write</b><span>gmail_drafts_create</span><span>calendar_events_insert</span></div><div class="band d"><b>destructive</b><span>calendar_events_delete</span><span>drive_files_delete</span></div></div>
+</body></html>
