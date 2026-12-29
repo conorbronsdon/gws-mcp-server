@@ -1,4 +1,4 @@
-# Maintenance mode: version-update PRs are off (limit 0). Security updates still arrive
+# Version-update PRs are off (limit 0). Security updates still arrive
 # through Dependabot security updates, enabled in repository settings.
 version: 2
 updates:
@@ -32,7 +32,7 @@ updates:
 
   # GitHub Actions are pinned to full commit SHAs (tag in a trailing comment).
   # Security updates for those pins arrive like the npm ones; version updates
-  # stay off (limit 0) while the repo is in maintenance mode.
+  # stay off (limit 0).
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
