@@ -198,6 +198,15 @@ describe("parseArgs", () => {
     expect(parseArgs(["-s", "drive, Drive,docs"]).services).toEqual(["drive", "docs"]);
   });
 
+  it("refuses missing path values before they can consume a restriction", () => {
+    for (const flag of ["--file-root", "--gws-path"]) {
+      for (const args of [[flag], [flag + "="], [flag, "--read-only"], [flag, "-s", "drive"]]) {
+        expect(exits(args)).toContain(flag);
+        vi.restoreAllMocks();
+      }
+    }
+  });
+
   it("refuses unknown options instead of ignoring them", () => {
     for (const arg of ["--read_only", "--read-only=true", "--service", "drive"]) {
       expect(exits([arg])).toContain(arg);

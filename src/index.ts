@@ -67,6 +67,11 @@ export function parseArgs(
     process.exit(1);
   };
 
+  const pathValue = (flag: string, value: string | undefined): string => {
+    if (!value || value.startsWith("-")) return fail(`${flag} needs a path (use ./ for names beginning with -)`);
+    return value;
+  };
+
   // Accept --flag=value as well as --flag value.
   args = args.flatMap((arg) => {
     const eq = arg.indexOf("=");
@@ -83,12 +88,7 @@ export function parseArgs(
     if (args[i] === "--read-only" || args[i] === "--readonly") {
       readOnly = true;
     } else if (args[i] === "--file-root") {
-      const val = args[++i];
-      if (!val) {
-        console.error("[gws-mcp] --file-root needs a directory");
-        process.exit(1);
-      }
-      fileRoot = val;
+      fileRoot = pathValue(args[i], args[++i]);
       explicitFileRoot = true;
     } else if (args[i] === "--services" || args[i] === "-s") {
       const flag = args[i];
@@ -100,7 +100,7 @@ export function parseArgs(
       }
       services = requested;
     } else if (args[i] === "--gws-path") {
-      gwsBinary = args[++i] || "gws";
+      gwsBinary = pathValue(args[i], args[++i]);
     } else if (args[i] === "--help" || args[i] === "-h") {
       console.error(`
 gws-mcp-server — MCP server for Google Workspace CLI
