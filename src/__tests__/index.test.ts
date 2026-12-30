@@ -1,9 +1,9 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { z } from "zod";
 import { isAbsolute } from "node:path";
 import { writeFileSync, existsSync, unlinkSync } from "node:fs";
-import { buildZodSchema, makeTmpFileName, buildTransferOwnershipRequest, buildProposeOwnershipTransferRequest } from "../index.js";
-import { SERVICE_TOOLS, type ToolDef } from "../services.js";
+import { buildZodSchema, makeTmpFileName, parseArgs, buildTransferOwnershipRequest, buildProposeOwnershipTransferRequest } from "../index.js";
+import { DEFAULT_SERVICES, SERVICE_TOOLS, type ToolDef } from "../services.js";
 
 describe("buildZodSchema", () => {
   it("rejects unsupported ownership transfers while accepting non-owner permission roles", () => {
@@ -163,6 +163,53 @@ describe("buildZodSchema", () => {
     };
     const schema = buildZodSchema(tool);
     expect(schema.uploadPath).toBeUndefined();
+  });
+});
+
+// These flags limit what an agent can do. One that is misread must stop the
+// server: `--readonly` used to be ignored, which started it with every write tool.
+describe("parseArgs", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  function exits(args: string[]): string {
+    const lines: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((line) => void lines.push(String(line)));
+    vi.spyOn(process, "exit").mockImplementation((code) => { throw new Error(`exit ${code}`); });
+    expect(() => parseArgs(args), args.join(" ")).toThrow("exit 1");
+    return lines.join("\n");
+  }
+
+  it("keeps the defaults with no flags", () => {
+    expect(parseArgs([])).toMatchObject({ services: [...DEFAULT_SERVICES], readOnly: false });
+  });
+
+  it("accepts --read-only and the --readonly spelling gws uses", () => {
+    expect(parseArgs(["--read-only"]).readOnly).toBe(true);
+    expect(parseArgs(["--readonly"]).readOnly).toBe(true);
+  });
+
+  it("accepts --flag=value", () => {
+    const parsed = parseArgs(["--services=drive,docs", "--gws-path=/opt/a=b/gws"]);
+    expect(parsed.services).toEqual(["drive", "docs"]);
+    expect(parsed.gwsBinary).toBe("/opt/a=b/gws");
+  });
+
+  it("drops repeated services, which would register the same tool twice", () => {
+    expect(parseArgs(["-s", "drive, Drive,docs"]).services).toEqual(["drive", "docs"]);
+  });
+
+  it("refuses unknown options instead of ignoring them", () => {
+    for (const arg of ["--read_only", "--read-only=true", "--service", "drive"]) {
+      expect(exits([arg])).toContain(arg);
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("refuses a --services flag with no services instead of enabling all of them", () => {
+    for (const args of [["--services"], ["--services", ""], ["--services="], ["-s", ","]]) {
+      expect(exits(args)).toContain("needs a comma-separated list");
+      vi.restoreAllMocks();
+    }
   });
 });
 

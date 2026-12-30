@@ -29,7 +29,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, unlinkSync, existsSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { getToolsForServices, ALL_SERVICES, DEFAULT_SERVICES, buildAnnotations, type ToolDef } from "./services.js";
-import { executeGws, gwsNotFoundMessage, isInsideRoot, resolveFileRoot, resolveSavePath, spawnGwsRaw, writeSaveFile } from "./executor.js";
+import { TRANSFER_TIMEOUT_MS, executeGws, gwsNotFoundMessage, isInsideRoot, resolveFileRoot, resolveSavePath, spawnGwsRaw, writeSaveFile } from "./executor.js";
 import { resolveGwsCommand } from "./windows-binary.js";
 import { buildRfc2822, base64url } from "./mime.js";
 import { runAuthCli } from "./auth.js";
@@ -62,8 +62,25 @@ export function parseArgs(
   let fileRoot = ".";
   let explicitFileRoot = false;
 
+  const fail = (message: string): never => {
+    console.error(`[gws-mcp] ${message}`);
+    process.exit(1);
+  };
+
+  // Accept --flag=value as well as --flag value.
+  args = args.flatMap((arg) => {
+    const eq = arg.indexOf("=");
+    if (!arg.startsWith("--") || eq < 0) return [arg];
+    const flag = arg.slice(0, eq);
+    if (!["--services", "--gws-path", "--file-root"].includes(flag)) {
+      fail(`Unknown option or unexpected value: ${arg}. See --help.`);
+    }
+    return [flag, arg.slice(eq + 1)];
+  });
+
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === "--read-only") {
+    // --readonly is how gws and this package's own `auth login` spell it.
+    if (args[i] === "--read-only" || args[i] === "--readonly") {
       readOnly = true;
     } else if (args[i] === "--file-root") {
       const val = args[++i];
@@ -74,16 +91,14 @@ export function parseArgs(
       fileRoot = val;
       explicitFileRoot = true;
     } else if (args[i] === "--services" || args[i] === "-s") {
-      const val = args[++i];
-      if (val) {
-        const requested = val.split(",").map((s) => s.trim().toLowerCase());
-        const invalid = requested.filter((s) => !ALL_SERVICES.includes(s));
-        if (invalid.length > 0) {
-          console.error(`[gws-mcp] Unknown service(s): ${invalid.join(", ")}. Available: ${ALL_SERVICES.join(", ")}`);
-          process.exit(1);
-        }
-        services = requested;
+      const flag = args[i];
+      const requested = [...new Set((args[++i] ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean))];
+      if (requested.length === 0) fail(`${flag} needs a comma-separated list of services`);
+      const invalid = requested.filter((s) => !ALL_SERVICES.includes(s));
+      if (invalid.length > 0) {
+        fail(`Unknown service(s): ${invalid.join(", ")}. Available: ${ALL_SERVICES.join(", ")}`);
       }
+      services = requested;
     } else if (args[i] === "--gws-path") {
       gwsBinary = args[++i] || "gws";
     } else if (args[i] === "--help" || args[i] === "-h") {
@@ -121,6 +136,10 @@ EXAMPLE:
   gws-mcp-server auth login -s people
 `);
       process.exit(0);
+    } else {
+      // Refuse rather than ignore: a mistyped --read-only or --services would
+      // otherwise start the server with more tools than the user asked for.
+      fail(`Unknown option: ${args[i]}. See --help.`);
     }
   }
 
@@ -456,11 +475,11 @@ export function createServer(
     server.registerTool(
       "drive_files_download",
       {
-        description: "Download a file's content from Google Drive. Returns the text content for text files, or a base64-encoded string for binary files. For Google Docs/Sheets/Slides, exports to a readable format (plain text by default).",
+        description: "Download a file's content from Google Drive. Text files are returned inline (the first 100,000 characters); binary files are saved to a local file and the path is returned. Pass savePath to save any file, text included, in full. Google Docs/Sheets/Slides are exported to a readable format (plain text by default).",
         inputSchema: {
           fileId: z.string().describe("The file ID to download"),
           exportMimeType: z.string().optional().describe("For Google-native files (Docs/Sheets/Slides): export format. Defaults to text/plain for Docs, text/csv for Sheets. Examples: text/plain, text/csv, application/pdf"),
-          savePath: z.string().optional().describe("For binary files (images, PDFs): save to this local path instead of returning content inline. Must be inside the server's file root (--file-root, default its working directory); a relative path resolves against the root. The file path is returned in the response."),
+          savePath: z.string().optional().describe("Save the file to this local path instead of returning its content. Must be inside the server's file root (--file-root, default its working directory); a relative path resolves against the root. The file path is returned in the response."),
         },
         // Read-only: fetches content, never mutates Drive. (savePath writes a
         // local file, not the user's Drive data.) openWorldHint because Drive
@@ -522,7 +541,7 @@ export function createServer(
           }
 
           console.error(`[gws-mcp] Downloading ${fileName} (${fileMimeType}) to ${tmpFile}`);
-          await spawnGwsRaw(gwsBinary, cliArgs, 120_000); // 2 min timeout for downloads
+          await spawnGwsRaw(gwsBinary, cliArgs, TRANSFER_TIMEOUT_MS);
 
           if (!existsSync(tmpFile)) {
             return {
@@ -542,17 +561,17 @@ export function createServer(
             || subtype.endsWith("+xml");
 
           let content: string;
-          if (isText) {
+          if (saveTo) {
+            // Save the bytes, text or not, to the checked path under the file root
+            const buf = readFileSync(tmpFile);
+            writeSaveFile(saveTo, buf);
+            content = `[File saved: ${saveTo}]\nName: ${fileName}\nType: ${contentMimeType}\nSize: ${buf.length} bytes`;
+          } else if (isText) {
             content = readFileSync(tmpFile, "utf-8");
             // Truncate if too large
             if (content.length > 100_000) {
-              content = content.slice(0, 100_000) + "\n\n[Content truncated at 100,000 characters]";
+              content = content.slice(0, 100_000) + "\n\n[Content truncated at 100,000 characters. Call again with savePath to save the whole file.]";
             }
-          } else if (saveTo) {
-            // Save binary file to the checked path under the file root
-            const buf = readFileSync(tmpFile);
-            writeSaveFile(saveTo, buf);
-            content = `[Binary file saved: ${saveTo}]\nName: ${fileName}\nType: ${contentMimeType}\nSize: ${buf.length} bytes`;
           } else {
             // Binary file without savePath — keep temp file so caller can access it
             keepTmpFile = true;
