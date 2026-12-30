@@ -5,6 +5,7 @@
  */
 
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import { resolve, normalize, relative, isAbsolute, sep, dirname, basename, join } from "node:path";
 import { closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, openSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import type { ToolDef } from "./services.js";
@@ -14,6 +15,9 @@ import { resolveGwsCommand } from "./windows-binary.js";
 
 /** Max output size before truncation (characters) */
 const MAX_OUTPUT = 100_000;
+
+/** Time limit for calls that move file content, instead of the 30 second default */
+export const TRANSFER_TIMEOUT_MS = 120_000;
 
 /** Characters disallowed in upload paths */
 const UPLOAD_DISALLOWED_RE = /[&|<>^%()!]/;
@@ -201,6 +205,18 @@ export interface ExecResult {
   error?: string;
 }
 
+/** Values of a repeated query param: a JSON array string, or a comma-separated list. */
+function toList(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (Array.isArray(parsed)) return parsed;
+  } catch {
+    // Not JSON: a plain value or a comma-separated list.
+  }
+  return value.split(",").map((v) => v.trim()).filter(Boolean);
+}
+
 /**
  * Build gws CLI arguments from a tool definition and the provided arguments.
  */
@@ -216,7 +232,7 @@ export function buildArgs(
   const params: Record<string, unknown> = { ...(tool.defaultParams || {}) };
   for (const p of tool.params) {
     if (args[p.name] !== undefined) {
-      params[p.name] = args[p.name];
+      params[p.name] = p.repeated ? toList(args[p.name]) : args[p.name];
     }
   }
   if (Object.keys(params).length > 0) {
@@ -297,6 +313,23 @@ export function gwsNotFoundMessage(gwsBinary: string): string {
 }
 
 /**
+ * Replace Node's bare spawn errors with ones the caller can act on. gws takes
+ * the request body only as a command-line argument, so the operating system
+ * caps it: 128 KB per argument on Linux, about 32 KB for the whole command line
+ * on Windows.
+ */
+function explainSpawnError(error: NodeJS.ErrnoException, gwsBinary: string): Error {
+  if (error.code === "ENOENT") return new Error(gwsNotFoundMessage(gwsBinary));
+  if (error.code === "E2BIG" || error.code === "ENAMETOOLONG") {
+    return new Error(
+      `The request is too large to pass to gws (${error.code}), and nothing was sent. ` +
+        "Split it into several smaller calls.",
+    );
+  }
+  return error;
+}
+
+/**
  * Spawn gws and collect output, enforcing output size limits during
  * accumulation to prevent unbounded memory consumption.
  */
@@ -319,19 +352,31 @@ export function spawnGwsRaw(
         return;
       }
     }
-    const proc = spawn(command, childArgs, {
-      stdio: ["ignore", "pipe", "pipe"],
-      shell: false,
-      timeout: timeoutMs,
-    });
+    let proc;
+    try {
+      proc = spawn(command, childArgs, {
+        stdio: ["ignore", "pipe", "pipe"],
+        shell: false,
+        timeout: timeoutMs,
+      });
+    } catch (error) {
+      // Node throws some spawn failures (E2BIG among them) instead of emitting them.
+      reject(explainSpawnError(error as NodeJS.ErrnoException, gwsBinary));
+      return;
+    }
 
     let stdout = "";
     let stderr = "";
     let stdoutLimitReached = false;
 
+    // Decode as a stream: a multi-byte character can be split across two
+    // chunks, and decoding each chunk alone turns both halves into U+FFFD.
+    const stdoutDecoder = new StringDecoder("utf8");
+    const stderrDecoder = new StringDecoder("utf8");
+
     proc.stdout.on("data", (data: Buffer) => {
       if (stdoutLimitReached) return;
-      stdout += data.toString();
+      stdout += stdoutDecoder.write(data);
       if (stdout.length > maxStdout) {
         stdoutLimitReached = true;
         stdout = truncate(stdout, maxStdout);
@@ -340,16 +385,22 @@ export function spawnGwsRaw(
     proc.stderr.on("data", (data: Buffer) => {
       // Cap stderr too to prevent memory abuse
       if (stderr.length < MAX_OUTPUT) {
-        stderr += data.toString();
+        stderr += stderrDecoder.write(data);
       }
     });
 
     proc.on("error", (error: NodeJS.ErrnoException) => {
-      reject(error.code === "ENOENT" ? new Error(gwsNotFoundMessage(gwsBinary)) : error);
+      reject(explainSpawnError(error, gwsBinary));
     });
-    proc.on("close", (code) => {
+    proc.on("close", (code, signal) => {
       if (code === 0) {
         resolve({ stdout, stderr });
+      } else if (proc.killed && signal) {
+        // Only the spawn timeout kills this process.
+        reject(new Error(
+          `gws did not finish within ${timeoutMs / 1000} seconds and was stopped. ` +
+            "If this call changes data, it may still have been applied: check before retrying.",
+        ));
       } else {
         reject(new Error(failureDetail(stdout, stderr, code)));
       }
@@ -383,7 +434,7 @@ export async function executeGws(
     const { stdout, stderr } = await spawnGwsRaw(
       gwsBinary,
       cliArgs,
-      undefined,
+      cliArgs.includes("--upload") ? TRANSFER_TIMEOUT_MS : undefined,
       tool.decodeMailBodies ? MAX_RAW_MAIL : undefined,
     );
 

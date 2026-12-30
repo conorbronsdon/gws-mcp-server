@@ -33,7 +33,7 @@ npm test        # vitest run
 ## Testing
 Most tests are unit tests mocking the executor layer. No test hits the real gws CLI or Google.
 - `executor.test.ts` — Arg building, path validation, spawn options
-- `index.test.ts` — Zod schema generation, uploadPath conditional inclusion
+- `index.test.ts` — Zod schema generation, uploadPath conditional inclusion, server flag parsing (unknown flags exit)
 - `services.test.ts` — Tool registry integrity, tool uniqueness, param validation
 - `mime.test.ts` — base64url, RFC 2047 header encoding, RFC 2822 message construction, CRLF-injection guard
 - `errors.test.ts` — Typed error hierarchy, gws error-detail extraction, status mapping

@@ -19,7 +19,7 @@ Google Workspace for AI agents: Gmail, Calendar, Drive, Sheets, Docs, Slides, Ta
 
 ## Why?
 
-The `gws` CLI had a built-in MCP server that was [removed in v0.8.0](https://github.com/googleworkspace/cli/pull/275) because it exposed 200-400 tools — causing context window bloat in MCP clients. This server takes a curated approach: you choose which Google services to expose, and only a focused set of high-value, narrowly scoped operations are registered as tools. Every write tool declares all four MCP annotation hints — `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint` — and every read tool declares `readOnlyHint` and `openWorldHint` (the MCP spec ignores `destructiveHint` and `idempotentHint` when `readOnlyHint` is true), so clients can reason about side effects, know which writes are safe to retry, and surface clearer consent prompts. This is the permissions leg of trust infrastructure for agents: a deliberately narrow tool surface, side effects declared on every tool, and no freestanding send tool — the only outbound email an agent can trigger is calendar invite/update notifications, opt-in via `sendUpdates` and off by default.
+The `gws` CLI had a built-in MCP server that was [removed in v0.8.0](https://github.com/googleworkspace/cli/pull/275) because it exposed 200-400 tools — causing context window bloat in MCP clients. This server takes a curated approach: you choose which Google services to expose, and only a focused set of high-value, narrowly scoped operations are registered as tools. Every write tool declares all four MCP annotation hints — `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint` — and every read tool declares `readOnlyHint` and `openWorldHint` (the MCP spec ignores `destructiveHint` and `idempotentHint` when `readOnlyHint` is true), so clients can reason about side effects, know which writes are safe to retry, and surface clearer consent prompts. This is the permissions leg of trust infrastructure for agents: a deliberately narrow tool surface, side effects declared on every tool, and no freestanding send tool. The only email an agent can trigger is a notification from Google about a calendar event (off unless `sendUpdates` asks for it), a Drive share, or an ownership transfer; see [what can send email](#what-can-send-email).
 
 ## Prerequisites
 
@@ -28,7 +28,7 @@ The `gws` CLI had a built-in MCP server that was [removed in v0.8.0](https://git
 
 ### Grant fewer scopes than the default
 
-This server exposes **no freestanding send tool** — `gmail_drafts_create` explicitly does not send, and the only outbound email an agent can trigger is calendar invite/update notifications via `sendUpdates`, which is enum-validated and defaults to `none`. The token `gws auth login` mints is broader than that.
+This server exposes **no freestanding send tool** — `gmail_drafts_create` explicitly does not send. The token `gws auth login` mints is broader than that.
 
 `gws auth login` opens a scope picker listing **nine** scopes. The default grant is **seven**: full read-write `drive`, `spreadsheets`, `gmail.modify` (Google documents it as "Read, compose, and send emails"), `calendar`, `documents`, `presentations`, and `tasks` — the same seven you get running non-interactively as `DEFAULT_SCOPES`.
 
@@ -36,7 +36,7 @@ The other two rows are Cloud Pub/Sub and Cloud Platform, and neither is part of 
 
 Which rows start *checked* has not been verified against a live picker — the seven above are the documented default grant, not an observation of the TUI. Read the checkboxes before pressing Enter rather than trusting this paragraph.
 
-So the token on disk can send mail and rewrite Drive even though nothing here will. **Deselect what you do not need in the picker**, or:
+So the token on disk can send any mail even though nothing here will. **Deselect what you do not need in the picker**, or:
 
 ```bash
 gws auth login --readonly    # read-only across services
@@ -45,6 +45,18 @@ gws auth login --readonly    # read-only across services
 `-s gmail` limits the picker to Gmail, per the flag's own help text ("Comma-separated service names to limit scope picker"). It cannot pull in `cloud-platform` or `pubsub`, because those two are reachable only through `--full`. It also **replaces** any credential you already have rather than adding to it. To add a service to an existing login, use [`gws-mcp-server auth login`](#contacts-needs-a-scope-outside-the-default-grant).
 
 **On Linux there is no keyring, and the encryption key is a file next to the data it encrypts.** `gws` enables the `keyring` crate's native backends only for macOS and Windows; on every other platform the dependency is declared with no backend feature, so the store falls through to writing `.encryption_key` into `~/.config/gws/`. That file is not a backup of a key held elsewhere — it is the key, and the credential store's own doc comment says it is never deleted. Setting `GOOGLE_WORKSPACE_CLI_KEYRING_BACKEND=file` changes nothing there because that is already the only path. On macOS and Windows the key file is removed once the OS keyring holds the key. **If you run this headless on Linux, treat `~/.config/gws/` as a password file: anyone who can read the directory has the credentials.**
+
+### What can send email
+
+Google sends notification emails for some writes. These are the ones this server controls:
+
+| Tools | Email |
+|---|---|
+| `calendar_events_insert`, `_update`, `_delete` | None by default: the server sends `sendUpdates=none` unless the call sets it. (Google's own default, `externalOnly`, emails guests who don't use Google Calendar.) With `none`, those guests may never learn of the event or its cancellation |
+| `drive_permissions_create` | Google emails the user or group by default. `sendNotificationEmail: false` turns it off |
+| `drive_permissions_transferOwnership`, `drive_permissions_proposeOwnershipTransfer` | Always; Google doesn't allow turning it off |
+
+Drive may also notify people about comments and replies, depending on their own notification settings.
 
 ### Contacts needs a scope outside the default grant
 
@@ -143,8 +155,10 @@ append `people` to the service list:
 |------|-------------|---------|
 | `--services, -s` | Comma-separated list of services to expose | Core services; `people` is opt-in |
 | `--gws-path` | Path to the `gws` binary | `GWS_BINARY` or `gws` |
-| `--read-only` | Register only the read-only tools | off |
+| `--read-only` | Register only the read-only tools (`--readonly` also works) | off |
 | `--file-root <dir>` | Directory that `uploadPath` and `savePath` files must resolve inside | working directory |
+
+`--flag=value` works too. An unknown option, or `--services` with nothing after it, stops the server with an error, so a typo can't quietly expose more tools than you meant to.
 
 On Windows, npm's `gws.cmd` is resolved to its JavaScript entry point and run with Node. `--gws-path` or `GWS_BINARY` may also point directly to a JavaScript entry point or `.exe`.
 
@@ -173,7 +187,7 @@ Current gws builds also confine `--upload` to their own working directory, which
 
 ### Trimming context cost
 
-Every registered tool rides along in each conversation. The default registry is roughly 46 KB of `tools/list` payload (~11.8K tokens); opting into `people` raises the full registry to roughly 52 KB (~13.2K tokens). The two flags above compose, and dropping whole services you don't use is the cheapest context win there is:
+Every registered tool rides along in each conversation. The default registry is roughly 50 KB of `tools/list` payload (~12.5K tokens); opting into `people` raises the full registry to roughly 56 KB (~14.2K tokens). The two flags above compose, and dropping whole services you don't use is the cheapest context win there is:
 
 ```bash
 gws-mcp-server --services calendar                       # calendar assistant: 6 tools
@@ -208,11 +222,11 @@ default; nothing is sent anywhere. See [agent feedback](./docs/agent-feedback.md
 - `drive_files_get` — Get file metadata
 - `drive_files_create` — Create files (with optional upload)
 - `drive_files_copy` — Copy files (useful for format conversion)
-- `drive_files_update` — Update file metadata/content (an `uploadPath` replaces the file's content; destructive)
-- `drive_files_delete` — Delete files
+- `drive_files_update` — Update file metadata/content, move it between folders, or trash/restore it (an `uploadPath` replaces the file's content; destructive)
+- `drive_files_delete` — Permanently delete files, skipping the trash
 - `drive_files_export` — Export Google Workspace files (Doc, Sheet, Slide) to other formats
-- `drive_files_download` — Download file content (text inline, binary as base64 or saved to a path; Google-native files are exported to a readable format)
-- `drive_permissions_create` — Share files
+- `drive_files_download` — Download file content (text inline up to 100,000 characters, binary saved to a local file; `savePath` saves any file in full; Google-native files are exported to a readable format)
+- `drive_permissions_create` — Share files with a user, group, domain or anyone (Google emails users and groups unless `sendNotificationEmail` is false)
 - `drive_permissions_list` — List all permissions on a file (audit sharing state, e.g. check for public access)
 - `drive_permissions_update` — Change an existing permission's role (e.g. reader to writer); downgrades remove capabilities. Use the dedicated transfer tools below for ownership changes.
 - `drive_permissions_delete` — Revoke a permission from a file
@@ -241,7 +255,7 @@ default; nothing is sent anywhere. See [agent feedback](./docs/agent-feedback.md
 - `calendar_events_get` — Get event details
 - `calendar_events_insert` — Create events, optionally with `attendees`. `sendUpdates` controls invitation email (default `none` — no email, though the event may still appear on attendees' calendars depending on their settings)
 - `calendar_events_update` — Update events (only supplied fields change — except `attendees`, which replaces the whole list; omitted attendees are uninvited, so the tool is marked destructive even for calls without `attendees`). Same `sendUpdates` support as insert
-- `calendar_events_delete` — Delete events
+- `calendar_events_delete` — Delete events. Same `sendUpdates` support as insert
 - `calendar_freebusy_query` — Query free/busy information for one or more calendars over a time range
 
 ### `docs` (3 tools)
