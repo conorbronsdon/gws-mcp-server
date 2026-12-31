@@ -10,6 +10,7 @@ import { resolve, normalize, relative, isAbsolute, sep, dirname, basename, join 
 import { closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, openSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import type { ToolDef } from "./services.js";
 import { mapGwsErrorToTyped } from "./errors.js";
+import { MAX_RAW_MAIL, decodeMailBodies } from "./gmail-body.js";
 import { resolveGwsCommand } from "./windows-binary.js";
 
 /** Max output size before truncation (characters) */
@@ -195,6 +196,9 @@ export function writeSaveFile(path: string, data: Buffer): void {
   }
 }
 
+const truncate = (text: string, max: number): string =>
+  text.length > max ? text.slice(0, max) + "\n\n[Output truncated]" : text;
+
 export interface ExecResult {
   success: boolean;
   output: string;
@@ -333,6 +337,7 @@ export function spawnGwsRaw(
   gwsBinary: string,
   args: string[],
   timeoutMs: number = 30_000,
+  maxStdout: number = MAX_OUTPUT,
 ): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     let command = gwsBinary;
@@ -372,9 +377,9 @@ export function spawnGwsRaw(
     proc.stdout.on("data", (data: Buffer) => {
       if (stdoutLimitReached) return;
       stdout += stdoutDecoder.write(data);
-      if (stdout.length > MAX_OUTPUT) {
+      if (stdout.length > maxStdout) {
         stdoutLimitReached = true;
-        stdout = stdout.slice(0, MAX_OUTPUT) + "\n\n[Output truncated]";
+        stdout = truncate(stdout, maxStdout);
       }
     });
     proc.stderr.on("data", (data: Buffer) => {
@@ -430,13 +435,17 @@ export async function executeGws(
       gwsBinary,
       cliArgs,
       cliArgs.includes("--upload") ? TRANSFER_TIMEOUT_MS : undefined,
+      tool.decodeMailBodies ? MAX_RAW_MAIL : undefined,
     );
 
     if (stderr) {
       console.error(`[gws-mcp] stderr: ${stderr}`);
     }
 
-    return { success: true, output: stdout || "(empty response)" };
+    const output = tool.decodeMailBodies
+      ? truncate(decodeMailBodies(stdout, MAX_OUTPUT), MAX_OUTPUT)
+      : stdout;
+    return { success: true, output: output || "(empty response)" };
   } catch (err: unknown) {
     const error = err as { message?: string };
     const rawMessage = error.message || "Unknown error";

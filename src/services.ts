@@ -20,6 +20,8 @@ export interface ToolDef {
   bodyParams?: ParamDef[];
   /** Whether this tool accepts a file upload via --upload */
   supportsUpload?: boolean;
+  /** Decode the base64url text bodies in a Gmail message or thread response */
+  decodeMailBodies?: boolean;
   /** Default params injected into every call (can be overridden by caller) */
   defaultParams?: Record<string, unknown>;
   /**
@@ -737,13 +739,14 @@ const gmailTools: ToolDef[] = [
   },
   {
     name: "gmail_messages_get",
-    description: "Get a single Gmail message by ID.",
+    description: "Get a single Gmail message by ID. Text bodies are returned decoded, in body.text. If the result is too long, HTML that has a plain-text alternative is left out.",
     command: ["gmail", "users", "messages", "get"],
     params: [
       { name: "userId", description: "User ID (use 'me')", type: "string", required: true },
       { name: "id", description: "Message ID", type: "string", required: true },
       { name: "format", description: "Response format: full, metadata, minimal, raw", type: "string", required: false },
     ],
+    decodeMailBodies: true,
     readOnly: true,
   },
   {
@@ -760,13 +763,14 @@ const gmailTools: ToolDef[] = [
   },
   {
     name: "gmail_threads_get",
-    description: "Get a full Gmail thread by ID (all messages in the conversation).",
+    description: "Get a full Gmail thread by ID (all messages in the conversation). Text bodies are returned decoded, in body.text. If the result is too long, HTML that has a plain-text alternative is left out.",
     command: ["gmail", "users", "threads", "get"],
     params: [
       { name: "userId", description: "User ID (use 'me')", type: "string", required: true },
       { name: "id", description: "Thread ID", type: "string", required: true },
       { name: "format", description: "Response format: full, metadata, minimal", type: "string", required: false },
     ],
+    decodeMailBodies: true,
     readOnly: true,
   },
   {

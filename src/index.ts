@@ -428,7 +428,9 @@ export function createServer(
   // declarative readOnly/destructive flags so clients can reason about side
   // effects and surface clearer consent UI.
   for (const tool of tools) {
-    const schema = buildZodSchema(tool);
+    // Strict: refuse an argument the tool doesn't have. Zod's default drops it,
+    // so a write would report success without doing part of what was asked.
+    const schema = z.strictObject(buildZodSchema(tool));
 
     server.registerTool(
       tool.name,
@@ -476,11 +478,11 @@ export function createServer(
       "drive_files_download",
       {
         description: "Download a file's content from Google Drive. Text files are returned inline (the first 100,000 characters); binary files are saved to a local file and the path is returned. Pass savePath to save any file, text included, in full. Google Docs/Sheets/Slides are exported to a readable format (plain text by default).",
-        inputSchema: {
+        inputSchema: z.strictObject({
           fileId: z.string().describe("The file ID to download"),
           exportMimeType: z.string().optional().describe("For Google-native files (Docs/Sheets/Slides): export format. Defaults to text/plain for Docs, text/csv for Sheets. Examples: text/plain, text/csv, application/pdf"),
           savePath: z.string().optional().describe("Save the file to this local path instead of returning its content. Must be inside the server's file root (--file-root, default its working directory); a relative path resolves against the root. The file path is returned in the response."),
-        },
+        }),
         // Read-only: fetches content, never mutates Drive. (savePath writes a
         // local file, not the user's Drive data.) openWorldHint because Drive
         // changes independently of this server. idempotentHint is omitted on
@@ -611,7 +613,7 @@ export function createServer(
       "gmail_drafts_create",
       {
         description: "Create a Gmail draft. Pass threadId to attach the draft to an existing conversation (it will appear as a reply within that thread). The draft is NOT sent — open Gmail to review and send.",
-        inputSchema: {
+        inputSchema: z.strictObject({
           to: z.string().describe("Recipient(s). Comma-separated for multiple, e.g. \"a@x.com, b@y.com\""),
           cc: z.string().optional().describe("CC recipient(s), comma-separated"),
           bcc: z.string().optional().describe("BCC recipient(s), comma-separated"),
@@ -621,7 +623,7 @@ export function createServer(
           threadId: z.string().optional().describe("Thread ID to attach this draft to. Get it from gmail_threads_list / gmail_messages_get."),
           inReplyTo: z.string().optional().describe("Message-ID header value of the message being replied to. Improves threading robustness alongside threadId."),
           references: z.string().optional().describe("References header value (space-separated Message-IDs of ancestor messages)."),
-        },
+        }),
         // Additive write: creates a draft (never sends). Reversible, non-destructive.
         // destructiveHint must be stated: the MCP default is true, and this is
         // the tool the README leans on for "drafts are never auto-sent".
@@ -689,12 +691,12 @@ export function createServer(
       "drive_permissions_transferOwnership",
       {
         description: "Immediately transfer ownership of a file to another Google Workspace account in the SAME organization. The current owner is downgraded to writer as soon as this call succeeds — there is no separate acceptance step — and Google sends the new owner a notification email that cannot be disabled. Only works for files in \"My Drive\"; not supported for files in a shared drive, since the organization owns those, not an individual. For a transfer between personal/consumer Google accounts, use drive_permissions_proposeOwnershipTransfer instead, which requires the recipient's separate acceptance and does not transfer ownership immediately. Google Workspace ownership cannot be transferred to an account outside the organization.",
-        inputSchema: {
+        inputSchema: z.strictObject({
           fileId: z.string().describe("The file to transfer (must be in \"My Drive\", not a shared drive)"),
           emailAddress: z.string().describe("Email address of the new owner, in the same Workspace organization"),
           moveToNewOwnersRoot: z.boolean().optional().describe("If true, moves the file to the new owner's My Drive root and removes prior parents"),
           fields: z.string().optional().describe("Fields to return (e.g. \"id,role,type,emailAddress\")"),
-        },
+        }),
         // Destructive: unlike the propose tool, this single call immediately
         // downgrades the current owner to writer — no separate acceptance.
         annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
@@ -741,11 +743,11 @@ export function createServer(
       "drive_permissions_proposeOwnershipTransfer",
       {
         description: "Propose transferring ownership of a file between personal/consumer Google accounts (use drive_permissions_transferOwnership instead for a same-organization Workspace transfer, which completes immediately). Google Workspace ownership cannot be transferred to an account outside the organization. This does NOT transfer ownership by itself: it sets role=writer + pendingOwner=true, and the prospective owner must separately accept by setting role=owner + transferOwnership=true on their own permission, under their own credentials. Google sends the recipient a notification email that cannot be disabled; nothing changes for the current owner unless and until they accept. Only individual users can be proposed — not groups, domains, or service accounts (service accounts have no Drive storage quota and the transfer will fail). Ownership transfers are not supported for files in shared drives.",
-        inputSchema: {
+        inputSchema: z.strictObject({
           fileId: z.string().describe("The file to propose transferring"),
           emailAddress: z.string().describe("Email address of the prospective new owner (an individual user)"),
           fields: z.string().optional().describe("Fields to return (e.g. \"id,role,type,pendingOwner\")"),
-        },
+        }),
         // Additive: only grants the recipient writer access plus a pending
         // flag. Does not itself change the current owner's role — that only
         // happens later, via the recipient's own separate accept call.

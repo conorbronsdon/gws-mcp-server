@@ -187,7 +187,7 @@ Current gws builds also confine `--upload` to their own working directory, which
 
 ### Trimming context cost
 
-Every registered tool rides along in each conversation. The default registry is roughly 49 KB of `tools/list` payload (~12.5K tokens); opting into `people` raises the full registry to roughly 56 KB (~14.2K tokens). The two flags above compose, and dropping whole services you don't use is the cheapest context win there is:
+Every registered tool rides along in each conversation. The default registry is roughly 50 KB of `tools/list` payload (~12.5K tokens); opting into `people` raises the full registry to roughly 56 KB (~14.2K tokens). The two flags above compose, and dropping whole services you don't use is the cheapest context win there is:
 
 ```bash
 gws-mcp-server --services calendar                       # calendar assistant: 6 tools
@@ -272,9 +272,9 @@ default; nothing is sent anywhere. See [agent feedback](./docs/agent-feedback.md
 
 ### `gmail` (6 tools)
 - `gmail_messages_list` — Search messages
-- `gmail_messages_get` — Read a message
+- `gmail_messages_get` — Read a message, with text bodies decoded (`body.text`)
 - `gmail_threads_list` — Search threads
-- `gmail_threads_get` — Read a full thread
+- `gmail_threads_get` — Read a full thread, with text bodies decoded. For both, if the result is over the 100,000-character limit, HTML that has a plain-text alternative is left out so that the rest fits
 - `gmail_threads_modify` — Add/remove labels on a thread (archive, mark read, star)
 - `gmail_drafts_create` — Create a draft (plain text and/or HTML, with reply threading via `threadId`). Drafts are never auto-sent
 
@@ -304,6 +304,8 @@ Needs the `contacts` scope and an enabled People API — see [Contacts needs a s
 > **Update semantics:** the `*_update` tools (calendar events, tasks, task lists) use the Google API's `patch` verb — they merge the fields you supply and leave the rest untouched. To *clear* an existing value, pass it explicitly (e.g. an empty string) rather than omitting it.
 
 **Total: 67 supported tools; 61 enabled by default** (vs 200-400 in the old implementation)
+
+> **Unknown arguments:** a call with an argument the tool doesn't have fails and names the argument; nothing is sent to Google.
 
 ## Adding new tools
 
