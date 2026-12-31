@@ -43,7 +43,8 @@ async function download(
   fileRoot: string | undefined = dir,
 ) {
   process.env.FAKE_DRIVE_META = JSON.stringify(meta);
-  process.env.FAKE_DRIVE_CONTENT = content.toString("base64");
+  process.env.FAKE_DRIVE_CONTENT = join(dir, "fake-content");
+  writeFileSync(process.env.FAKE_DRIVE_CONTENT, content);
   const server = createServer(getToolsForServices(["drive"]), ["drive"], bin, true, false, fileRoot);
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "download-test", version: "1.0.0" });
@@ -113,6 +114,23 @@ describe("drive_files_download", () => {
     );
     expect(res.isError, res.text).toBeFalsy();
     expect(res.text).toBe("example document text");
+  });
+});
+
+describe("drive_files_download text files", () => {
+  const LONG = Buffer.from("a".repeat(100_001) + "é", "utf-8");
+
+  it("saves a text file in full when savePath is given, instead of ignoring it", async () => {
+    const savePath = join(dir, "long.txt");
+    const res = await download({ mimeType: "text/plain", name: "long.txt" }, LONG, { fileId: "example-file-id", savePath });
+    expect(res.isError, res.text).toBeFalsy();
+    expect(res.text).toContain("File saved");
+    expect(readFileSync(savePath).equals(LONG)).toBe(true);
+  });
+
+  it("points a truncated inline read at savePath", async () => {
+    const res = await download({ mimeType: "text/plain", name: "long.txt" }, LONG, { fileId: "example-file-id" });
+    expect(res.text).toMatch(/truncated.*savePath/);
   });
 });
 

@@ -173,6 +173,50 @@ describe("spawnGwsRaw", () => {
     await expect(pending).resolves.toEqual({ stdout: "", stderr: "" });
   });
 
+  it("decodes a multi-byte character split across two stdout chunks", async () => {
+    const proc = makeFakeProc();
+    vi.mocked(spawn).mockReturnValue(proc as unknown as ReturnType<typeof spawn>);
+    const pending = spawnGwsRaw(mockGws, []);
+    const bytes = Buffer.from('{"name":"José 🎙"}', "utf-8");
+    for (const byte of bytes) proc.stdout.emit("data", Buffer.from([byte]));
+    proc.emit("close", 0);
+    expect((await pending).stdout).toBe('{"name":"José 🎙"}');
+  });
+
+  it("explains an oversized request, thrown or emitted", async () => {
+    const tooBig = (code: string) => Object.assign(new Error(`spawn ${code}`), { code });
+    vi.mocked(spawn).mockImplementationOnce(() => { throw tooBig("E2BIG"); });
+    await expect(spawnGwsRaw(mockGws, [])).rejects.toThrow(/too large.*nothing was sent.*smaller calls/);
+    const proc = makeFakeProc();
+    vi.mocked(spawn).mockReturnValue(proc as unknown as ReturnType<typeof spawn>);
+    const pending = spawnGwsRaw(mockGws, []);
+    proc.emit("error", tooBig("ENAMETOOLONG"));
+    await expect(pending).rejects.toThrow(/too large/);
+  });
+
+  it("says a call timed out, and that a write may have been applied", async () => {
+    const proc = Object.assign(makeFakeProc(), { killed: true });
+    vi.mocked(spawn).mockReturnValue(proc as unknown as ReturnType<typeof spawn>);
+    const pending = spawnGwsRaw(mockGws, [], 30_000);
+    proc.emit("close", null, "SIGTERM");
+    await expect(pending).rejects.toThrow(/did not finish within 30 seconds.*may still have been applied/);
+  });
+
+  it("gives uploads the longer transfer time limit, and other calls the default", async () => {
+    const tool: ToolDef = { name: "t", description: "t", command: ["drive", "files", "create"], params: [], supportsUpload: true };
+    const file = join(realpathSync(mkdtempSync(join(tmpdir(), "gws-timeout-"))), "a.txt");
+    writeFileSync(file, "x");
+    for (const [args, timeout] of [[{ uploadPath: file }, 120_000], [{}, 30_000]] as const) {
+      const proc = makeFakeProc();
+      vi.mocked(spawn).mockReturnValue(proc as unknown as ReturnType<typeof spawn>);
+      const pending = executeGws(tool, args, mockGws, dirname(file));
+      expect(spawn).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ timeout }));
+      proc.emit("close", 0);
+      await pending;
+    }
+    rmSync(dirname(file), { recursive: true, force: true });
+  });
+
   it.skipIf(process.platform !== "win32")("rejects an unavailable binary before spawning", async () => {
     vi.mocked(spawn).mockClear();
     await expect(spawnGwsRaw(mockGws + ".missing.cmd", [])).rejects.toBeInstanceOf(GwsBinaryConfigurationError);

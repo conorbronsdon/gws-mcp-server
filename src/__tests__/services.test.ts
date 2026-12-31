@@ -298,7 +298,7 @@ describe("calendar attendees + sendUpdates", () => {
     const paramsIdx = args.indexOf("--params");
     const jsonIdx = args.indexOf("--json");
     expect(args[paramsIdx + 1]).toBe(
-      JSON.stringify({ calendarId: "primary", eventId: "evt123", sendUpdates: "all" })
+      JSON.stringify({ sendUpdates: "all", calendarId: "primary", eventId: "evt123" })
     );
     expect(args[jsonIdx + 1]).toBe(JSON.stringify({ attendees: [{ email: "a@x.com" }] }));
   });
@@ -338,6 +338,95 @@ describe("calendar attendees + sendUpdates", () => {
     });
     const jsonIdx = args.indexOf("--json");
     expect(args[jsonIdx + 1]).toBe(JSON.stringify({ summary: "New title" }));
+  });
+});
+
+// Google's default for an omitted sendUpdates is externalOnly, which emails
+// every guest outside Google Calendar. The README and the tool descriptions
+// promise no email by default, so the server has to send "none" itself.
+describe("calendar writes send no email unless asked", () => {
+  const writes = SERVICE_TOOLS["calendar"].filter((t) => !t.readOnly);
+  const paramsOf = (tool: ToolDef, args: Record<string, unknown>) => {
+    const cli = buildArgs(tool, args);
+    return JSON.parse(cli[cli.indexOf("--params") + 1]);
+  };
+
+  it("covers insert, update and delete", () => {
+    expect(writes.map((t) => t.name).sort()).toEqual([
+      "calendar_events_delete", "calendar_events_insert", "calendar_events_update",
+    ]);
+  });
+
+  it("sends sendUpdates=none when the caller omits it, and the caller's value otherwise", () => {
+    for (const tool of writes) {
+      expect(paramsOf(tool, { calendarId: "primary" }).sendUpdates, tool.name).toBe("none");
+      expect(paramsOf(tool, { calendarId: "primary", sendUpdates: "all" }).sendUpdates, tool.name).toBe("all");
+    }
+  });
+});
+
+describe("drive sharing, moving and trashing", () => {
+  const byName = (name: string) => SERVICE_TOOLS["drive"].find((t) => t.name === name)!;
+
+  it("drive_permissions_create reaches shared-drive files and can skip the notification email", () => {
+    const args = buildArgs(byName("drive_permissions_create"), {
+      fileId: "f1", role: "reader", type: "user", emailAddress: "a@example.com", sendNotificationEmail: false,
+    });
+    expect(JSON.parse(args[args.indexOf("--params") + 1])).toEqual({
+      supportsAllDrives: true, fileId: "f1", sendNotificationEmail: false,
+    });
+  });
+
+  it("drive_permissions_create sends the domain a domain share needs, and refuses role owner", () => {
+    const tool = byName("drive_permissions_create");
+    const args = buildArgs(tool, { fileId: "f1", role: "reader", type: "domain", domain: "example.com" });
+    expect(JSON.parse(args[args.indexOf("--json") + 1])).toEqual({ role: "reader", type: "domain", domain: "example.com" });
+    expect(buildZodSchema(tool).role.safeParse("owner").success).toBe(false);
+  });
+
+  it("every Drive tool on files or permissions sends supportsAllDrives, except export, which has no such parameter", () => {
+    for (const tool of SERVICE_TOOLS["drive"]) {
+      if (!["files", "permissions"].includes(tool.command[1]) || tool.name === "drive_files_export") continue;
+      expect(tool.defaultParams?.supportsAllDrives, tool.name).toBe(true);
+    }
+  });
+
+  it("drive_files_update moves with query params and trashes with a body field", () => {
+    const args = buildArgs(byName("drive_files_update"), {
+      fileId: "f1", addParents: "new", removeParents: "old", trashed: true,
+    });
+    expect(JSON.parse(args[args.indexOf("--params") + 1])).toEqual({
+      supportsAllDrives: true, fileId: "f1", addParents: "new", removeParents: "old",
+    });
+    expect(JSON.parse(args[args.indexOf("--json") + 1])).toEqual({ trashed: true });
+  });
+});
+
+describe("listing past the first page", () => {
+  // The only list or search methods here whose API has no page token.
+  const UNPAGED = ["people_people_searchContacts"];
+
+  it("every list tool accepts a pageToken", () => {
+    const lists = getToolsForServices(ALL_SERVICES).filter((t) => /_(list|searchContacts)$/.test(t.name));
+    expect(lists.length).toBeGreaterThan(8);
+    for (const tool of lists) {
+      expect(tool.params.some((p) => p.name === "pageToken"), tool.name).toBe(!UNPAGED.includes(tool.name));
+    }
+  });
+});
+
+describe("gmail_messages_list labelIds", () => {
+  const tool = SERVICE_TOOLS["gmail"].find((t) => t.name === "gmail_messages_list")!;
+
+  it("sends one value per label from a single ID, a comma list or a JSON array", () => {
+    for (const [given, sent] of [
+      ["INBOX", ["INBOX"]],
+      ["INBOX, UNREAD", ["INBOX", "UNREAD"]],
+      ['["INBOX","UNREAD"]', ["INBOX", "UNREAD"]],
+    ] as const) {
+      const args = buildArgs(tool, { userId: "me", labelIds: given });
+      expect(JSON.parse(args[args.indexOf("--params") + 1]).labelIds, given).toEqual(sent);
+    }
   });
 });
 
@@ -889,13 +978,15 @@ describe("tool annotation classifications", () => {
     expect(sendUpdates.description).toMatch(/email/);
   });
 
-  it("calendar_events_update sends attendees without sendUpdates, so the overwrite does not depend on it", () => {
+  it("calendar_events_update sends attendees with the no-email default, so the overwrite does not depend on it", () => {
     const args = buildArgs(byName.get("calendar_events_update")!, {
       calendarId: "primary",
       eventId: "evt123",
       attendees: '[{"email":"a@x.com"}]',
     });
-    expect(args[args.indexOf("--params") + 1]).toBe(JSON.stringify({ calendarId: "primary", eventId: "evt123" }));
+    expect(args[args.indexOf("--params") + 1]).toBe(
+      JSON.stringify({ sendUpdates: "none", calendarId: "primary", eventId: "evt123" }),
+    );
     expect(args[args.indexOf("--json") + 1]).toBe(JSON.stringify({ attendees: [{ email: "a@x.com" }] }));
   });
 

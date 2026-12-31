@@ -114,7 +114,13 @@ export interface ParamDef {
    *  `anchor`. services.test.ts enforces it for any body param whose
    *  description doesn't mention JSON. */
   literalString?: boolean;
+  /** Query params only: the API takes this parameter more than once. The caller
+   *  passes one value, a comma-separated list or a JSON array string, and
+   *  buildArgs sends an array, which gws expands to repeated query params. */
+  repeated?: boolean;
 }
+
+const pageToken: ParamDef = { name: "pageToken", description: "nextPageToken from the previous response, to get the next page (repeat the other arguments unchanged)", type: "string", required: false };
 
 // ── Drive ──────────────────────────────────────────────────────────────
 
@@ -130,8 +136,9 @@ const driveTools: ToolDef[] = [
     params: [
       { name: "q", description: "Search query (e.g. \"name contains 'report'\" or \"mimeType='application/vnd.google-apps.folder'\")", type: "string", required: false },
       { name: "pageSize", description: "Max results per page (1-1000, default 100)", type: "number", required: false },
-      { name: "fields", description: "Fields to include (e.g. \"files(id,name,mimeType)\")", type: "string", required: false },
+      { name: "fields", description: "Fields to include (e.g. \"nextPageToken,files(id,name,mimeType)\"; without nextPageToken there is no way to tell that more pages exist)", type: "string", required: false },
       { name: "orderBy", description: "Sort order (e.g. \"modifiedTime desc\")", type: "string", required: false },
+      pageToken,
     ],
     defaultParams: DRIVE_SHARED_DEFAULTS,
     readOnly: true,
@@ -180,15 +187,18 @@ const driveTools: ToolDef[] = [
   },
   {
     name: "drive_files_update",
-    description: "Update a file's metadata or content. An uploadPath replaces the file's content and no copy of the old content is kept. Because it can do that, the whole tool is marked destructive, including calls without uploadPath.",
+    description: "Update a file's metadata or content, move it between folders (addParents/removeParents), or move it to the trash (trashed: true, reversible). An uploadPath replaces the file's content and no copy of the old content is kept. Because it can do that, the whole tool is marked destructive, including calls without uploadPath.",
     command: ["drive", "files", "update"],
     params: [
       { name: "fileId", description: "The file ID to update", type: "string", required: true },
+      { name: "addParents", description: "Folder ID to move the file into. Pass the current folder as removeParents in the same call", type: "string", required: false },
+      { name: "removeParents", description: "Folder ID to move the file out of (get it from drive_files_get with fields \"parents\")", type: "string", required: false },
       { name: "fields", description: "Fields to return", type: "string", required: false },
     ],
     bodyParams: [
       { name: "name", description: "New file name", type: "string", required: false, literalString: true },
       { name: "mimeType", description: "New MIME type", type: "string", required: false, literalString: true },
+      { name: "trashed", description: "true moves the file to the trash, false restores it. Only the file's owner can trash it", type: "boolean", required: false },
     ],
     supportsUpload: true,
     defaultParams: DRIVE_SHARED_DEFAULTS_NO_INCLUDE,
@@ -198,7 +208,7 @@ const driveTools: ToolDef[] = [
   },
   {
     name: "drive_files_delete",
-    description: "Permanently delete a file.",
+    description: "Permanently delete a file, skipping the trash. Deleting a folder also deletes everything in it that you own. There is no undo; to remove a file reversibly, use drive_files_update with trashed: true.",
     command: ["drive", "files", "delete"],
     params: [
       { name: "fileId", description: "The file ID to delete", type: "string", required: true },
@@ -219,16 +229,23 @@ const driveTools: ToolDef[] = [
   },
   {
     name: "drive_permissions_create",
-    description: "Share a file by creating a permission.",
+    description: "Share a file by creating a permission. Sharing with a user or group sends them a notification email unless sendNotificationEmail is false. Ownership can't be granted here; use the drive_permissions_*Ownership* tools.",
     command: ["drive", "permissions", "create"],
     params: [
       { name: "fileId", description: "The file ID to share", type: "string", required: true },
+      { name: "sendNotificationEmail", description: "Whether to email the user or group about the share (Google's default: true). Not allowed when type is domain or anyone", type: "boolean", required: false },
+      { name: "emailMessage", description: "Custom message for the notification email", type: "string", required: false },
+      { name: "fields", description: "Fields to return (e.g. \"id,role,type,emailAddress\")", type: "string", required: false },
     ],
     bodyParams: [
-      { name: "role", description: "Permission role: owner, organizer, fileOrganizer, writer, commenter, reader", type: "string", required: true, literalString: true },
-      { name: "type", description: "Grantee type: user, group, domain, anyone", type: "string", required: true, literalString: true },
+      // No "owner": the API rejects it here without transferOwnership, which
+      // only the dedicated ownership tools send.
+      { name: "role", description: "Permission role (organizer and fileOrganizer apply to shared drives only)", type: "string", required: true, enum: ["organizer", "fileOrganizer", "writer", "commenter", "reader"], literalString: true },
+      { name: "type", description: "Grantee type. \"anyone\" makes the file available to anyone with the link", type: "string", required: true, enum: ["user", "group", "domain", "anyone"], literalString: true },
       { name: "emailAddress", description: "Email of user/group (required for user/group type)", type: "string", required: false, literalString: true },
+      { name: "domain", description: "Domain to share with, e.g. \"example.com\" (required for domain type)", type: "string", required: false, literalString: true },
     ],
+    defaultParams: DRIVE_SHARED_DEFAULTS_NO_INCLUDE,
   },
   {
     name: "drive_permissions_list",
@@ -501,6 +518,11 @@ const sheetsTools: ToolDef[] = [
 
 // ── Calendar ───────────────────────────────────────────────────────────
 
+// Sent on every event write unless the caller overrides it. Google's own default
+// for an omitted sendUpdates is externalOnly, so leaving it out emails every
+// guest who isn't on Google Calendar.
+const CALENDAR_NO_EMAIL = { sendUpdates: "none" };
+
 const calendarTools: ToolDef[] = [
   {
     name: "calendar_events_list",
@@ -512,8 +534,9 @@ const calendarTools: ToolDef[] = [
       { name: "timeMax", description: "Upper bound (RFC3339)", type: "string", required: false },
       { name: "maxResults", description: "Max events to return", type: "number", required: false },
       { name: "singleEvents", description: "Expand recurring events (usually true)", type: "boolean", required: false },
-      { name: "orderBy", description: "Sort order: startTime or updated", type: "string", required: false },
+      { name: "orderBy", description: "Sort order (startTime requires singleEvents: true)", type: "string", required: false, enum: ["startTime", "updated"] },
       { name: "q", description: "Free-text search", type: "string", required: false },
+      pageToken,
     ],
     readOnly: true,
   },
@@ -533,8 +556,9 @@ const calendarTools: ToolDef[] = [
     command: ["calendar", "events", "insert"],
     params: [
       { name: "calendarId", description: "Calendar ID", type: "string", required: true },
-      { name: "sendUpdates", description: "Sends invitation email to attendees when set: \"all\", \"externalOnly\", or \"none\" (default: none — no email, though the event may still appear on an attendee's calendar depending on their settings)", type: "string", required: false, enum: ["all", "externalOnly", "none"] },
+      { name: "sendUpdates", description: "Sends invitation email to attendees when set: \"all\", \"externalOnly\", or \"none\" (default: none — no email, though the event may still appear on an attendee's calendar depending on their settings). With \"none\", guests who don't use Google Calendar may never learn of the event", type: "string", required: false, enum: ["all", "externalOnly", "none"] },
     ],
+    defaultParams: CALENDAR_NO_EMAIL,
     bodyParams: [
       { name: "summary", description: "Event title", type: "string", required: true, literalString: true },
       { name: "start", description: "Start time JSON (e.g. '{\"dateTime\":\"2026-03-10T10:00:00-07:00\"}')", type: "string", required: true },
@@ -553,11 +577,13 @@ const calendarTools: ToolDef[] = [
       { name: "eventId", description: "Event ID to update", type: "string", required: true },
       { name: "sendUpdates", description: "Sends update email to attendees when set: \"all\", \"externalOnly\", or \"none\" (default: none — no email). With \"all\" or \"externalOnly\", attendees removed by this update receive a cancellation email. Omitted attendees are uninvited whatever this is set to; it only decides whether they are emailed", type: "string", required: false, enum: ["all", "externalOnly", "none"] },
     ],
+    defaultParams: CALENDAR_NO_EMAIL,
     bodyParams: [
       { name: "summary", description: "Event title", type: "string", required: false, literalString: true },
       { name: "start", description: "Start time JSON", type: "string", required: false },
       { name: "end", description: "End time JSON", type: "string", required: false },
       { name: "description", description: "Event description", type: "string", required: false, literalString: true },
+      { name: "location", description: "Event location", type: "string", required: false, literalString: true },
       { name: "attendees", description: "REPLACES the full attendee list — Google's patch overwrites array fields, so include everyone who should remain; anyone omitted is uninvited. JSON array as string, e.g. '[{\"email\":\"a@x.com\"},{\"email\":\"b@x.com\",\"optional\":true}]'", type: "string", required: false },
     ],
     // Not marked idempotent since sendUpdates landed: with "all"/"externalOnly",
@@ -574,7 +600,9 @@ const calendarTools: ToolDef[] = [
     params: [
       { name: "calendarId", description: "Calendar ID", type: "string", required: true },
       { name: "eventId", description: "Event ID to delete", type: "string", required: true },
+      { name: "sendUpdates", description: "Sends cancellation email to attendees when set: \"all\", \"externalOnly\", or \"none\" (default: none — no email, so guests who don't use Google Calendar are not told)", type: "string", required: false, enum: ["all", "externalOnly", "none"] },
     ],
+    defaultParams: CALENDAR_NO_EMAIL,
     destructive: true,
     idempotent: true,
   },
@@ -702,7 +730,8 @@ const gmailTools: ToolDef[] = [
       { name: "userId", description: "User ID (use 'me')", type: "string", required: true },
       { name: "q", description: "Gmail search query (e.g. \"from:user@example.com subject:hello\")", type: "string", required: false },
       { name: "maxResults", description: "Max messages to return", type: "number", required: false },
-      { name: "labelIds", description: "Label IDs to filter by", type: "string", required: false },
+      { name: "labelIds", description: "Only messages with all of these label IDs, comma-separated (e.g. \"INBOX,UNREAD\")", type: "string", required: false, repeated: true },
+      pageToken,
     ],
     readOnly: true,
   },
@@ -725,6 +754,7 @@ const gmailTools: ToolDef[] = [
       { name: "userId", description: "User ID (use 'me')", type: "string", required: true },
       { name: "q", description: "Gmail search query", type: "string", required: false },
       { name: "maxResults", description: "Max threads to return", type: "number", required: false },
+      pageToken,
     ],
     readOnly: true,
   },
